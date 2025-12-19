@@ -70,6 +70,10 @@ client.once('ready', () => {
     console.log(`✅ Discord Bot is ready! Logged in as ${client.user.tag}`);
 });
 
+// Cooldown management
+const cooldowns = new Map();
+const COOLDOWN_TIME = 5000; // 5 seconds
+
 // Discord message command handler
 client.on('messageCreate', async (message) => {
     // Ignore bot messages
@@ -79,6 +83,24 @@ client.on('messageCreate', async (message) => {
     if (!message.channel.permissionsFor(message.guild.members.me).has('SendMessages')) {
         console.log(`Missing permission to send messages in channel: ${message.channel.name}`);
         return;
+    }
+
+    // Cooldown check for !checkin command
+    if (message.content === '!checkin') {
+        const now = Date.now();
+        const cooldownKey = `${message.author.id}-checkin`;
+        
+        if (cooldowns.has(cooldownKey)) {
+            const expirationTime = cooldowns.get(cooldownKey) + COOLDOWN_TIME;
+            
+            if (now < expirationTime) {
+                const timeLeft = (expirationTime - now) / 1000;
+                return message.channel.send(`⏱️ **กรุณารอ ${timeLeft.toFixed(1)} วินาที ก่อนใช้คำสั่ง !checkin อีกครั้ง**`).catch(console.error);
+            }
+        }
+        
+        cooldowns.set(cooldownKey, now);
+        setTimeout(() => cooldowns.delete(cooldownKey), COOLDOWN_TIME);
     }
 
     // Command: !notinvoice <channel_id>
@@ -218,12 +240,30 @@ client.on('messageCreate', async (message) => {
             };
 
             console.log('Sending embed with', fields.length, 'fields...');
-            await message.channel.send({ embeds: [embed] });
-            console.log('Embed sent successfully!');
+            
+            try {
+                await message.channel.send({ embeds: [embed] });
+                console.log('Embed sent successfully!');
+            } catch (sendErr) {
+                console.error('Error sending embed:', sendErr);
+                // If rate limited, inform user
+                if (sendErr.code === 50013) {
+                    console.log('Missing permissions to send embed');
+                } else if (sendErr.httpStatus === 429) {
+                    console.log('Rate limited by Discord');
+                    // Don't try to send another message as we're rate limited
+                } else {
+                    // Try sending a simple text message instead
+                    message.channel.send(`❌ **ไม่สามารถส่ง embed ได้:** ${sendErr.message}`).catch(console.error);
+                }
+            }
             
         } catch (err) {
             console.error('Error in !checkin command:', err);
-            message.channel.send(`❌ **เกิดข้อผิดพลาด:** ${err.message}`).catch(console.error);
+            // Only try to send error message if it's not a rate limit error
+            if (err.httpStatus !== 429) {
+                message.channel.send(`❌ **เกิดข้อผิดพลาด:** ${err.message}`).catch(console.error);
+            }
         }
     }
 
